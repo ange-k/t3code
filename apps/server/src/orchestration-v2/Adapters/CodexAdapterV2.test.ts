@@ -240,6 +240,46 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  // regression: #13987 sandboxed turns keep the configured network access and writable roots
+  it.effect("keeps the configured workspace-write sandbox on sandboxed turns only", () =>
+    Effect.gen(function* () {
+      const configuredWorkspaceWriteSandbox = {
+        writableRoots: ["/work/cache"],
+        networkAccess: true,
+        excludeTmpdirEnvVar: true,
+        excludeSlashTmp: false,
+      };
+      const build = (
+        runtimeMode: "approval-required" | "auto-accept-edits" | "auto" | "full-access",
+        sandboxPolicy?: unknown,
+      ) =>
+        CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: `native-${runtimeMode}`,
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: {
+            runtimeMode,
+            interactionMode: "default",
+            cwd: null,
+            ...(sandboxPolicy === undefined ? {} : { sandboxPolicy }),
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          configuredWorkspaceWriteSandbox,
+        });
+
+      for (const runtimeMode of ["auto-accept-edits", "auto"] as const) {
+        assert.deepEqual((yield* build(runtimeMode)).sandboxPolicy, {
+          type: "workspaceWrite",
+          ...configuredWorkspaceWriteSandbox,
+        });
+      }
+      assert.deepEqual((yield* build("approval-required")).sandboxPolicy, { type: "readOnly" });
+      assert.deepEqual((yield* build("full-access")).sandboxPolicy, { type: "dangerFullAccess" });
+      assert.deepEqual((yield* build("auto", { type: "workspaceWrite" })).sandboxPolicy, {
+        type: "workspaceWrite",
+      });
+    }),
+  );
+
   it.effect("grants a multi-folder thread's other folders only to a writable sandbox", () =>
     Effect.gen(function* () {
       const workspace = {
